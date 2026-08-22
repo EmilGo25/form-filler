@@ -1,0 +1,23 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink: #0b1220;
+  --color-surface: #f6f7f9;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Overlay inputs sit on top of the page bitmap; keep them visually light so the
+   underlying form stays readable. */
+.field-input::placeholder {
+  color: rgb(30 58 138 / 0.35);
+}
