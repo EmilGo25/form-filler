@@ -3,7 +3,7 @@
 import { PDFDocument, PDFFont, StandardFonts, degrees, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import type { Field } from '@/lib/types';
-import { hasRtl, toVisualOrder } from '@/lib/bidi';
+import { hasRtl, visualRuns } from '@/lib/bidi';
 
 const FONT_URL = '/fonts/NotoSansHebrew.ttf';
 const PADDING = 2;
@@ -115,7 +115,15 @@ function fillAcroFormFields(pdf: PDFDocument, fields: Field[], font: PDFFont): S
         form.getCheckBox(field.acroName!).check();
       } else {
         const target = form.getTextField(field.acroName!);
-        target.setText(hasRtl(field.value) ? toVisualOrder(field.value) : field.value);
+        if (hasRtl(field.value)) {
+          // pdf-lib writes an appearance stream as a single run, leaving the
+          // glyph layer to order the whole value at once — the one thing it gets
+          // wrong. Empty the widget and let it be drawn as an overlay instead.
+          target.setText('');
+          target.updateAppearances(font);
+          continue;
+        }
+        target.setText(field.value);
         target.updateAppearances(font);
       }
       handled.add(field.id);
@@ -163,35 +171,53 @@ function drawValue(
     }
   };
 
-  while (size > MIN_SIZE && lines.some((line) => widthOf(line, size) > maxWidth)) {
+  // Measured a run at a time, because that is how the line gets drawn.
+  const lineWidth = (line: string, at: number) =>
+    visualRuns(line).reduce((total, run) => total + widthOf(run.text, at), 0);
+
+  while (size > MIN_SIZE && lines.some((line) => lineWidth(line, size) > maxWidth)) {
     size -= 0.5;
   }
 
   lines.forEach((line, index) => {
-    const text = toVisualOrder(line);
     const rtl = field.rtl ?? hasRtl(line);
-    const textWidth = Math.min(widthOf(text, size), maxWidth);
+    // A run the font cannot measure is one it cannot encode either, so it will
+    // not draw — give it no advance rather than a non-finite one.
+    const runs = visualRuns(line).map((run) => {
+      const width = widthOf(run.text, size);
+      return { text: run.text, width: Number.isFinite(width) ? width : 0 };
+    });
+    const textWidth = Math.min(
+      runs.reduce((total, run) => total + run.width, 0),
+      maxWidth,
+    );
 
     // Centre the text in its line slot: half the cap height above the middle.
     const slotMiddle = rect.y + lineHeight * (index + 0.5);
     const baselineY = slotMiddle + size * 0.35;
-    const startX = rtl
+
+    // Runs arrive leftmost first, so they are laid out along +x from the start
+    // of the line whichever direction the line as a whole reads in.
+    let cursor = rtl
       ? rect.x + rect.w - PADDING - textWidth
       : rect.x + PADDING;
 
-    const origin = toUserSpace(startX, baselineY, mediaW, mediaH, rotation);
-    try {
-      page.drawText(text, {
-        x: origin.x,
-        y: origin.y,
-        size,
-        font,
-        color: INK,
-        rotate: degrees(rotation),
-      });
-    } catch {
-      // A glyph the font cannot encode — skip this line rather than fail the
-      // whole export.
+    for (const run of runs) {
+      const origin = toUserSpace(cursor, baselineY, mediaW, mediaH, rotation);
+      try {
+        page.drawText(run.text, {
+          x: origin.x,
+          y: origin.y,
+          size,
+          font,
+          color: INK,
+          rotate: degrees(rotation),
+        });
+      } catch {
+        // A glyph the font cannot encode — skip this run rather than fail the
+        // whole export.
+      }
+      cursor += run.width;
     }
   });
 }
