@@ -426,7 +426,7 @@ export default function Home() {
           </div>
         </header>
 
-        <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto bg-slate-100 p-6">
+        <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto bg-surface p-6">
           <div className="mx-auto w-fit">
             <PageView
               doc={doc}
