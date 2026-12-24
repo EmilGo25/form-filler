@@ -20,6 +20,20 @@ Open http://localhost:3000.
 `ANTHROPIC_API_KEY` is only needed for the detection pass; everything else works
 without it.
 
+### Using a Claude subscription instead of an API key
+
+```bash
+claude auth login           # once, with your Claude plan
+npm run dev:subscription
+```
+
+This sets `DETECT_AUTH=subscription`, which runs the detection pass through the Claude
+Agent SDK on your Claude Code login (`lib/server/subscription.ts`). Usage counts against
+your plan limits, and any `ANTHROPIC_API_KEY` is ignored.
+
+It is for your own use on your own computer: the server listens on localhost only and the
+route refuses other callers. To host the app or share it, use an API key.
+
 ## How detection works
 
 Three passes, cheapest first. Results are merged by overlap, so a field found twice

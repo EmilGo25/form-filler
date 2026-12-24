@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { NextResponse } from 'next/server';
+import { isLocalRequest, runWithSubscription } from '@/lib/server/subscription';
 import type { DetectedField } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -12,6 +13,9 @@ const EFFORT = (process.env.ANTHROPIC_EFFORT ?? 'medium') as
   | 'high'
   | 'xhigh'
   | 'max';
+
+/** `subscription` uses the local Claude Code login; anything else uses the API key. */
+const USE_SUBSCRIPTION = process.env.DETECT_AUTH === 'subscription';
 
 const SYSTEM = `You locate fillable blanks on a scanned form page so an editor can overlay input boxes on them.
 
@@ -68,7 +72,14 @@ interface RawField {
 }
 
 export async function POST(request: Request) {
-  if (!process.env.ANTHROPIC_API_KEY) {
+  if (USE_SUBSCRIPTION) {
+    if (!isLocalRequest(request)) {
+      return NextResponse.json(
+        { error: 'Subscription detection only accepts requests from this computer.' },
+        { status: 403 },
+      );
+    }
+  } else if (!process.env.ANTHROPIC_API_KEY) {
     return NextResponse.json(
       { error: 'ANTHROPIC_API_KEY is not set. Add it to .env.local to enable detection.' },
       { status: 501 },
@@ -92,53 +103,64 @@ export async function POST(request: Request) {
 
   const base64 = image.includes(',') ? image.slice(image.indexOf(',') + 1) : image;
 
-  const client = new Anthropic();
+  const content: Anthropic.ContentBlockParam[] = [
+    {
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: base64 },
+    },
+    {
+      type: 'text',
+      text: [
+        `This page image is ${width} x ${height} pixels.`,
+        hint ? `Text already extracted from this page:\n${hint.slice(0, 4000)}` : '',
+        'List every blank a person must fill in.',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
+  ];
 
   try {
-    const response = await client.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      system: SYSTEM,
-      output_config: {
+    let parsed: { fields: RawField[] };
+    let usage: unknown;
+
+    if (USE_SUBSCRIPTION) {
+      const result = await runWithSubscription<{ fields: RawField[] }>({
+        model: MODEL,
         effort: EFFORT,
-        format: { type: 'json_schema', schema: SCHEMA },
-      },
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'image',
-              source: { type: 'base64', media_type: 'image/png', data: base64 },
-            },
-            {
-              type: 'text',
-              text: [
-                `This page image is ${width} x ${height} pixels.`,
-                hint ? `Text already extracted from this page:\n${hint.slice(0, 4000)}` : '',
-                'List every blank a person must fill in.',
-              ]
-                .filter(Boolean)
-                .join('\n\n'),
-            },
-          ],
+        system: SYSTEM,
+        schema: SCHEMA,
+        content,
+        signal: request.signal,
+      });
+      parsed = result.output;
+      usage = result.usage;
+    } else {
+      const response = await new Anthropic().messages.create({
+        model: MODEL,
+        max_tokens: 16000,
+        system: SYSTEM,
+        output_config: {
+          effort: EFFORT,
+          format: { type: 'json_schema', schema: SCHEMA },
         },
-      ],
-    });
+        messages: [{ role: 'user', content }],
+      });
 
-    if (response.stop_reason === 'refusal') {
-      return NextResponse.json(
-        { error: 'The model declined to analyse this page.' },
-        { status: 422 },
-      );
+      if (response.stop_reason === 'refusal') {
+        return NextResponse.json(
+          { error: 'The model declined to analyse this page.' },
+          { status: 422 },
+        );
+      }
+
+      const text = response.content.find((block) => block.type === 'text')?.text;
+      if (!text) {
+        return NextResponse.json({ fields: [], usage: response.usage });
+      }
+      parsed = JSON.parse(text);
+      usage = response.usage;
     }
-
-    const text = response.content.find((block) => block.type === 'text')?.text;
-    if (!text) {
-      return NextResponse.json({ fields: [], usage: response.usage });
-    }
-
-    const parsed = JSON.parse(text) as { fields: RawField[] };
 
     // Normalise to fractions of the page so the client is resolution-independent.
     const fields: DetectedField[] = (parsed.fields ?? [])
@@ -154,7 +176,7 @@ export async function POST(request: Request) {
       }))
       .filter((f) => f.w > 0.004 && f.h > 0.002 && f.x + f.w <= 1.02 && f.y + f.h <= 1.02);
 
-    return NextResponse.json({ fields, usage: response.usage });
+    return NextResponse.json({ fields, usage });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Detection failed';
     const status = error instanceof Anthropic.APIError ? error.status ?? 502 : 502;
