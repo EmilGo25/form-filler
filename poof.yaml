@@ -1,0 +1,10 @@
+deploy:
+  services:
+    - name: web
+      port: 3000
+      health: /api/health
+      dockerfile: Dockerfile
+      context: .
+      memory: 512
+      env: { NODE_ENV: production }
+      secrets: [ANTHROPIC_API_KEY]
