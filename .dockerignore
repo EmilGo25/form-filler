@@ -1,0 +1,10 @@
+.env*
+**/.env*
+node_modules
+.git
+.next
+out
+*.tsbuildinfo
+next-env.d.ts
+public/pdf.worker.min.mjs
+public/fonts/*.ttf
