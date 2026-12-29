@@ -7,4 +7,4 @@ deploy:
       context: .
       memory: 512
       env: { NODE_ENV: production }
-      secrets: [ANTHROPIC_API_KEY]
+      secrets: [ANTHROPIC_API_KEY, APP_PASSWORD]

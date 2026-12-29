@@ -20,6 +20,15 @@ Open http://localhost:3000.
 `ANTHROPIC_API_KEY` is only needed for the detection pass; everything else works
 without it.
 
+### Password
+
+A hosted copy asks for one shared password, `APP_PASSWORD` (at least 12 characters; use a
+random one, since guesses aren't limited). Signing in lasts 30 days, and changing the
+password signs everyone out.
+
+`npm run dev` has no login unless you set it. A production server without a valid password
+lets nobody in; only `/api/health` stays open, for uptime checks.
+
 ### Using a Claude subscription instead of an API key
 
 ```bash
@@ -103,12 +112,15 @@ that fetch failed, export still works but falls back to Helvetica, which is Lati
 app/
   page.tsx              editor: state, toolbar, page navigation, export
   api/detect/route.ts   vision detection endpoint
+  login/, api/login/    password page and sign-in
 components/
   Dropzone.tsx          import screen
   PageView.tsx          page canvas, drawing, drag and resize
   FieldBox.tsx          one overlay input
   Sidebar.tsx           detection controls and field list
+proxy.ts                blocks everything but the health check until signed in
 lib/
+  server/auth.ts        password check and session cookie
   types.ts              Field model — geometry is normalised to the page
   pdf/document.ts       pdf.js loading and rendering
   detect/               acroform | text | merge | orchestration
