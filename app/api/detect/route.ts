@@ -1,5 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { isAllowed, SESSION_COOKIE } from '@/lib/server/auth';
 import { isLocalRequest, runWithSubscription } from '@/lib/server/subscription';
 import type { DetectedField } from '@/lib/types';
 
@@ -72,6 +74,11 @@ interface RawField {
 }
 
 export async function POST(request: Request) {
+  // proxy.ts already checks this; repeated here because this route spends money.
+  if (!isAllowed((await cookies()).get(SESSION_COOKIE)?.value)) {
+    return NextResponse.json({ error: 'Not signed in.' }, { status: 401 });
+  }
+
   if (USE_SUBSCRIPTION) {
     if (!isLocalRequest(request)) {
       return NextResponse.json(
