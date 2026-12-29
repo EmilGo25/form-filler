@@ -1,4 +1,5 @@
 deploy:
+  runtime: lambda
   services:
     - name: web
       port: 3000
